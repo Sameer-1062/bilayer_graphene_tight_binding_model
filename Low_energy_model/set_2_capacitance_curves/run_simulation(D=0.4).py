@@ -85,15 +85,6 @@ def U(n1, n2, D, n_tot):   # Interlayer potential difference as a function of la
     return U_ext + U_int
 
 
-    
-def fermi_statistics(E, E_F, T):
-    k_B = 8.617333262145e-5  # Boltzmann constant in eV/K
-    if T == 0:
-        return np.where(E < E_F, 1.0, 0.0)
-    # Clip to 80 to stay safely below the float32 overflow limit (~88.7)
-    x = np.clip((E - E_F) / (k_B * T), -80, 80)
-    return 1 / (np.exp(x) + 1)
-
 @njit
 def sum_fermi_weights(valid_energies, E_f, T): # Helper function to sum Fermi-Dirac weights for root-finding
     k_B = 8.617333262145e-5  # Boltzmann constant in eV/K
@@ -324,16 +315,16 @@ def compute_for_V(args):
 
 
 
-n_vals = np.arange(-4e16, 3.1e16, 0.1e16) 
+n_vals = np.arange(-1.5e16, 4e16, 0.1e16)
 
-filename = f"data/generated/low_energy_model/capacitance_vs_n(D=0.0V).txt"
+filename = f"data/generated/low_energy_model/capacitance_vs_n(D=0.4).txt"
 with open(filename, 'w') as _f:
     _f.write("n_tot\tfermi_level\n")
 
 print(f"Saving data to: {filename}\n")
 
 for n_tot in n_vals:
-    args = 0.0, n_tot, 1.5
+    args = 0.4e9, n_tot, 1.5
     print(f"Computing for n_tot={n_tot:.2e} ... ")
     D, n_tot, E_F = compute_for_V(args)
     
