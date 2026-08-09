@@ -9,7 +9,7 @@ The project evaluates the electronic band gap and simulates quantum capacitance 
 
 ## Key Computational Features
 * **Self-Consistent Field (SCF) Solver:** Implements an iterative algorithm to solve for the interlayer asymmetry potential $U$ self-consistently until convergence. The potential depends on the charge density imbalance, which in turn depends on the Hamiltonian's eigenstates.
-* **Adaptive Mesh Refinement (AMR):** The FBZ model utilizes an adaptive $k$-point grid to dynamically increase resolution in regions of the Brillouin zone where eigenvalues and eigenvectors exhibit rapid changes.
+* **Adaptive Mesh Refinement (AMR):** The FBZ model utilizes an adaptive $k$-point grid to dynamically increase resolution in regions of the Brillouin zone where eigenvalues and eigenvectors exhibit rapid changes. (accelerated using GPU)
 * **Charge Inhomogeneity Modeling:** Applies Gaussian filtering to simulate charge puddles ($\Delta n = 3 \times 10^{11}\text{ cm}^{-2}$) in the low-energy capacitance evaluations.
 
 ## Physics Methodology
@@ -31,7 +31,7 @@ where $\mathbf{k} = (k_x, k_y)$ is the crystal momentum.
 # Algorithm 
 
 ## Low energy model 
-We start by defining the constants as: 
+The constants are defines as follows: 
 ```
 e = 1.6e-19 # Charge of an electron in Coulombs
 
@@ -77,9 +77,10 @@ k_delta = 2e6 # Wavevector step size in m^-1
 
 ```
 `More on that epsilon_r=1.8 is given below, rest all are general constants, I haven't mentioned the values of the hopping parameters since they vary across the papers so they have been mentioned wherever they turn up`
+
 I constructed the Hamiltonian over a small circular region around a Dirac point whose radius was $5 \times 10^{8}m^{-1}$ (k_max) (Analytically the upper limit for k_max for validity of the model comes out to be around $5.9 \times 10^{8}m^{-1}$ , so our chosen value is well within the models accuracy range) 
 
-We can now given either displacement field (D) and Induced charge density (n_tot) or potentials of bottom (V_b) and top gate (V_t) find the interlayer potential and using which we can construct the Hamiltonian and then diagonalize that to find the eigenstates and thus charge densities and other necessary variables are updated via some mixing (to ensure convergence, I used adaptive mixing based on the error and adjusted the mixing algorithm based on the convergence behavior) which we then iteratively feed into the screening part of interlayer potential and this is how we solve self consistently.
+One can now given either displacement field (D) and Induced charge density (n_tot) or potentials of bottom (V_b) and top gate (V_t) find the interlayer potential and using which one can construct the Hamiltonian and then diagonalize that to find the eigenstates and thus charge densities and other necessary variables are updated via some mixing (to ensure convergence, I used adaptive mixing based on the error and adjusted the mixing algorithm based on the convergence behavior) which is iteratively fed into the screening part of interlayer potential and this is how we solve self consistently.
 
 Once the values converges (the relative error between charge densities across two consecutive iterations drops below 1e-6) we get fairly accurate values of the required parameters. Now so as to assess the accuracy and validate the model, I used it to calculate the band gap and quantum capacitance and then compared the two values using the following papers:
 * **Band Gap:** Compared against experimental and *ab initio* density functional data from *Zhang et al., Nature 459, 820–823 (2009)*.
@@ -105,25 +106,18 @@ The experimental data, DFT calculations and Self-consistent tight-binding were t
 
 <img src="plots_for_read_me/band_gap_vs_D(compiled).png" alt="Description" width="80%">
 
-From the plot we can clearly see that 1.8 gives the best fit while 1.0 underestimates screening and thus overestimates the band gap. 
+From the plot it can be clearly seen that 1.8 gives the best fit while 1.0 underestimates screening and thus overestimates the band gap. 
 So, in essence this is more of a calibration of the model rather than a validation but still we can see that our model correctly captures the general shape of the of the curve and saturation at higher D values. The plot in `figures/low_energy_model/band_gap_vs_D.png` is for epsilon_r = 1.8 and all the subsequent calculations for this model were done using the same value.
 
-**Note:** The epsilon_r = 1.8 is not a fixed value, since it effectively accounts for electrons outside the region that we are considering in the brillouin zone, so you can vary the region of integration (k_max value) and based on that the value of epsilon_r which gives the best fit would change. For example decreasing the k_max value would then require increasing the epsilon_r value.
+**Note:** The epsilon_r = 1.8 is not a fixed value, since it effectively accounts for electrons outside the region that I was considering in the brillouin zone, so you can vary the region of integration (k_max value) and based on that the value of epsilon_r which gives the best fit would change. For example decreasing the k_max value would then require increasing the epsilon_r value.
 
 ### Capacitance
 The quantum capacitance can be calculated using the value of fermi level and induced charge density using the following formula (given in the paper).
 
-$$
-C_{bt}
-=
-\frac{A_t d_g \epsilon_b \epsilon_t}
-{d_g\left(\epsilon_t d_b + \epsilon_b d_t\right) + \epsilon_0 d_b d_t}
-+ C_s
-\tag{1}
-$$
-$$
-\text{Here } A_t \text{ is the area of the top gate and } d_g=\left(\frac{\epsilon_0}{e^2}\right)\frac{\partial\mu}{\partial n}.
-$$
+$$C_{bt} = \frac{A_t d_g \epsilon_b \epsilon_t} {d_g\left(\epsilon_t d_b + \epsilon_b d_t\right) + \epsilon_0 d_b d_t} + C_s $$
+
+$$ \text{Here } A_t \text{ is the area of the top gate and } d_g=\left(\frac{\epsilon_0}{e^2}\right)\frac{\partial\mu}{\partial n}. $$
+
 The values of the constants used for calculating the capacitance are as follows
 ```
 gamma_0 = 3.16 # In-plane hopping parameter in eV
@@ -140,7 +134,7 @@ delta = 0.022 # On-site energy difference between dimer and non-dimer sites in e
 
 The plots for comparison are given in `figures/low_energy_model/`
 
-**Note:** The paper had no mention of the value of $A_t$  so it has been used as a free parameter and the value of $500\mu m^{2}$ was chosen as a reasonable value which gave the best fit. In the plot for $D = 0.4 V/nm$  the peak is a bit higher than the ones from the paper and this can be attributed to the method which I used to get the value of capacitance from the fermi level, more details on it are at the end but essentially the values of capacitance in the range ($-0.9 V/nm$, $0.9 V/nm$) are inaccurate. 
+**Note:** The paper had no mention of the value of $A_t$  so it has been used as a free parameter and the value of $500\mu m^{2}$ was chosen as a reasonable value which gave the best fit. In the plot for $D = 0.4 V/nm$  the peak is a bit higher than the ones from the paper and this can be attributed to the method which I used to get the value of capacitance from the fermi level, more details on it are at the end (see Known Limitations section) but essentially the values of capacitance in the range ($-0.9 V/nm$, $0.9 V/nm$) are inaccurate. 
 
 ## Full brillouin zone model 
 The values of the constants used here are same as that for low energy model except for k_max and epsilon_r. 
@@ -151,7 +145,7 @@ The same self consistent loop as that for low energy model was used here except 
 A major challenge in this model for me was to come up with the grid over which I would work. Using a adaptive refinement felt like a logical choice considering the amounts of variations in eigenvalues and eigenstates of the Hamiltonian over the brillouin zone and so as to save the computational power. I divided the complete brilliouin zone into smaller hexagonal rings over the varying radii, the number of points in each individual ring and the total number of rings were refined as per the variations in eigenvalues and eigenstates. I divided this into two parts for easiness of understanding and implementation of the algorithm, angular refinement and radial refinement. 
 
 #### Angular refinement
-For a given hexagonal ring, we start with 6 points over the 6 corners, for any two consecutive points we then calculates the value from the Hamiltonian at the two points and at the point at the center of those two points and if the difference between the interpolated value (average of the values at the two end points) comes out to be more than the value at the center we then add the newer point and flags it for another stage of refinement and if it turns out to be less than the threshold we then still add the newer point and flags it as converged and no further refinement takes place around that point. The value for the threshold was found by checking the convergence for the quantity of interest (QoI) which in this case can be taken as the integral of any component of eignestates or the eigenvalues.
+For a given hexagonal ring, we start with 6 points over the 6 corners, for any two consecutive points we then calculate the value from the Hamiltonian at the two points and at the point at the center of those two points and if the difference between the interpolated value (average of the values at the two end points) comes out to be more than the value at the center, we then add the newer point and flag it for another stage of refinement and if it turns out to be less than the threshold we then still add the newer point and flag it as converged and no further refinement takes place around that point. The value for the threshold was found by checking the convergence for the quantity of interest (QoI) which in this case can be taken as the integral of any component of eignestates or the eigenvalues.
 
 Below I have attached one such plots for a particular ring.
 <img src="plots_for_read_me/angular_threshold_convergence.png" alt="Description" width="80%">
@@ -159,11 +153,16 @@ Below I have attached one such plots for a particular ring.
 I ran this plot for various different values of QoI and for various different sizes of rings and based on that I decided `5e-4` to be an appropriate value for the threshold. 
 
 #### Radial refinment
-For given any two rings (let's call them ring 1 and ring 2) we insert a ring in between them (let's call that ring 3) and refines them using angular refinement. For every point on the ring 1 we find the closest point to it (in the angular direction) on the ring 2 and ring 3, then we compare the interpolated values found using the points on the ring 1 and ring 2 with ring 3 and then runs the same algorithm for ring 2 by finding points closest to it on ring 1 and ring 3 and then we takes the maximum of the errors and compares that to a certain threshold, if the error is more than the threshold the newer ring is added and is flagged for further refinement and if it comes out to be lower than the threshold we still add that value but then do not refines it further (add rings around it). To start this algorithm a point at the center of the brillouin zone (gamma point) and a ring at the boundary of the brillouin zone is added initially. Similar analysis to previous case is then done over here to find a suitable value for the threshold
+For given any two rings (let's call them ring 1 and ring 2) we insert a ring in between them (let's call that ring 3) and refine them using angular refinement. For every point on the ring 1 we find the closest point to it (in the angular direction) on the ring 2 and ring 3, then we compare the interpolated values found using the points on the ring 1 and ring 2 with ring 3 and then run the same algorithm for ring 2 by finding points closest to it on ring 1 and ring 3 and then we take the maximum of the errors and compares that to a certain threshold, if the error is more than the threshold the newer ring is added and is flagged for further refinement and if it comes out to be lower than the threshold we still add that value but then do not refine it further (add rings around it). To start this algorithm a point at the center of the brillouin zone (gamma point) and a ring at the boundary of the brillouin zone is added initially. Similar analysis to previous case is then done over here to find a suitable value for the threshold
 
 <img src="plots_for_read_me/radial_threshold_convergence.png" alt="Description" width="80%">
 
-It become increasingly computationally expensive to run it for values of threshold below `2e-2` due to large increment in the number of rings. The number of rings remains at 35 to 45 for values around `2.1e-2` and increases to 500 for values around `1.9e-2` and upto 2000 for `1.6e-2` without much improvement over accuracy so a value of `2.1e-2` was found to be at a good balance between the accuracy and computational cost. 
+It becomes increasingly computationally expensive to run it for values of threshold below `2e-2` due to large increment in the number of rings. The number of rings remains at 35 to 45 for values around `2.1e-2` and increases to 500 for values around `1.9e-2` and upto 2000 for `1.6e-2` without much improvement over accuracy so a value of `2.1e-2` was found to be at a good balance between the accuracy and computational cost. 
+
+Below I have attached a scatter plot of all the points obtained after adaptive refinement for V=0
+
+<img src="plots_for_read_me/k_grid.png" alt="Description" width="80%">
+It can be clearly seen how teh density of the points increases as we get closer to Dirac points. 
 
 ### Band gap
 Band gap was calculated by taking the difference of the second and the third band (same as for low energy model) but this time there was no need to modify the epsilon_r value as this time we are explicitly accounting for all the electrons, the plot for it is in the `figures/Full_brillouin_zone_model/band_gap_vs_D.png` , so this time we can say that this plot was a validation for the model rather than the calibration. The two curves (from the paper and this model) agree with each other and with the experimental data to a fair extent, the remaining gap I think can either be attributed to the fact that I wasn't able to run the simulation with much finer values of radial convergence threshold or due to the lack of accounting of sigma electrons.  
@@ -196,32 +195,42 @@ Everything from the low energy model can be carried here too. All the issues tha
 - numpy
 - scipy
 
+**Note**: Parts of the low energy model and the entirety of the k_mesh grid calculation in the Full Brillouin Zone Model were accelerated using Nvidia GPU so cuda is essential to run these scripts. Feel free to clone this and write it for CPU using numpy. 
+
 Clone the repo and cd into it
-```
+``` bash
 git clone https://github.com/Sameer-1062/bilayer_graphene_tight_binding_model
 cd bilayer_graphene_tight_binding_model
 ```
 
 Install dependencies:
-```
+```  bash
 pip install -r requirements.txt
 ```
 
 
-### Running the Low-Energy Model
-\`\`\`bash
-cd Low_energy_model/set_1_band_gap
-python <script_name>.py
-\`\`\`
+####  Running the Low-Energy Model
+``` bash
+python Low_energy_model/set_1_band_gap/run_simulation.py
+```
 
-### Running the Full Brillouin Zone Model
-\`\`\`bash
-cd Full_brillouin_zone_model
-python <script_name>.py
-\`\`\`
+#### Running the Full Brillouin Zone Model
+``` bash
+python Full_brillouin_zone_model/set_1_band_gap/run_simulation.py
+```
+replace the `set_1_band_gap` with `set_2_capacitance_curves` or `set_3_capacitance_contour_plot` to get the data for the others. 
 
+#### Plotting for low energy model 
+``` bash
+python Low_energy_model/set_1_band_gap/plot.py
+```
+#### Plotting for the Full Brillouin Zone Model
+``` bash
+python Full_brillouin_zone_model/set_1_band_gap/plot.py
+```
 
 ## Author
 **Sameer Rajput**  
+Email - sameerr@iisc.ac.in
 Undergraduate Physics Student, Indian Institute of Science (IISc)  
 Developed as a summer research project exploring computational condensed matter physics.
