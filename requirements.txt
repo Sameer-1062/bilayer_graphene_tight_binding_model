@@ -1,0 +1,5 @@
+cupy-cuda13x
+matplotlib
+numba
+numpy
+scipy
