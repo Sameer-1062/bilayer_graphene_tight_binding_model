@@ -10,7 +10,7 @@ The project evaluates the electronic band gap and simulates quantum capacitance 
 ## Key Computational Features
 * **Self-Consistent Field (SCF) Solver:** Implements an iterative algorithm to solve for the interlayer asymmetry potential $U$ self-consistently until convergence. The potential depends on the charge density imbalance, which in turn depends on the Hamiltonian's eigenstates.
 * **Adaptive Mesh Refinement (AMR):** The FBZ model utilizes an adaptive $k$-point grid to dynamically increase resolution in regions of the Brillouin zone where eigenvalues and eigenvectors exhibit rapid changes. (accelerated using GPU)
-* **Charge Inhomogeneity Modeling:** Applies Gaussian filtering to simulate charge puddles ($\Delta n = 3 \times 10^{11}\text{ cm}^{-2}$) in the low-energy capacitance evaluations.
+* **Finite-Temperature & Charge Inhomogeneity Modeling:** Incorporates temperature-dependent electronic occupation via Fermi-Dirac statistics and applies Gaussian filtering to simulate charge puddles ($\Delta n = 3 \times 10^{11}\text{ cm}^{-2}$) in the capacitance evaluations.
 
 ## Physics Methodology
 
@@ -30,160 +30,127 @@ where $\mathbf{k} = (k_x, k_y)$ is the crystal momentum.
 
 # Algorithm 
 
-## Low energy model 
-The constants are defines as follows: 
-```
-e = 1.6e-19 # Charge of an electron in Coulombs
-
-epsilon_0 = 8.85e-12 # Permittivity of free space in F/m
-
-a = 0.246e-9 # Lattice constant of graphene in m
-
+## Low-Energy Model
+The constants are defined as follows:
+```python
+e = 1.6e-19            # Charge of an electron in Coulombs
+epsilon_0 = 8.85e-12   # Permittivity of free space in F/m
+a = 0.246e-9           # Lattice constant of graphene in m
 h_bar = 6.582119569e-16 # Reduced Planck's constant in eV*s
-
-c_0 = 0.335e-9 # Interlayer distance between graphene layers in m
-
-epsilon_r = 1.8 # Relative permittivity of space between graphene layers
-
-epsilon_b = 3.9 # Relative permittivity of the substrate (SiO2)
-
-epsilon_t = 3.3 # Relative permittivity of the top layer (air)
-
-L_b = 310e-9 # Thickness of the bottom dielectric layer in m
-
-L_t = 27.5e-9 # Thickness of the top dielectric layer in m
-
-  
+c_0 = 0.335e-9         # Interlayer distance between graphene layers in m
+epsilon_r = 1.8        # Effective relative permittivity between graphene layers
+epsilon_b = 3.9        # Relative permittivity of the substrate (SiO2)
+epsilon_t = 3.3        # Relative permittivity of the top dielectric (overexposed PMMA)
+L_b = 310e-9           # Thickness of the bottom dielectric layer in m
+L_t = 27.5e-9          # Thickness of the top dielectric layer in m
 
 # Derived parameters
-
-v = np.sqrt(3) * a * gamma_0 / (2 * h_bar) # Fermi velocity in m/s
-
+v = np.sqrt(3) * a * gamma_0 / (2 * h_bar)   # Fermi velocity in m/s
 v_3 = np.sqrt(3) * a * gamma_3 / (2 * h_bar) # Velocity associated with gamma_3 in m/s
-
 v_4 = np.sqrt(3) * a * gamma_4 / (2 * h_bar) # Velocity associated with gamma_4 in m/s
+n = gamma_1**2 / (np.pi * h_bar**2 * v**2)   # Characteristic density scale in m^-2
+lambda_s = c_0 * e**2 * n / (2 * gamma_1 * e * epsilon_0 * epsilon_r) # Dimensionless interlayer screening parameter (Lambda)
 
-n = gamma_1**2 / (np.pi * h_bar**2 * v**2) # Characteristic density scale in m^-2
-
-lambda_s = c_0 * e**2 * n / (2 * gamma_1 * e * epsilon_0 * epsilon_r) # Screening length in meters
-
-  
-
-# simulation parameters
-
-k_max = 5e8 # Maximum wavevector magnitude in m^-1
-
-k_delta = 2e6 # Wavevector step size in m^-1
-
+# Simulation parameters
+k_max = 5e8            # Maximum wavevector magnitude in m^-1
+k_delta = 2e6          # Wavevector step size in m^-1
 ```
-`More on that epsilon_r=1.8 is given below, rest all are general constants, I haven't mentioned the values of the hopping parameters since they vary across the papers so they have been mentioned wherever they turn up`
+*More details on $\epsilon_r = 1.8$ are given below. Hopping parameters vary slightly across reference papers and are listed alongside each validation section.*
 
-I constructed the Hamiltonian over a small circular region around a Dirac point whose radius was $5 \times 10^{8}m^{-1}$ (k_max) (Analytically the upper limit for k_max for validity of the model comes out to be around $5.9 \times 10^{8}m^{-1}$ , so our chosen value is well within the models accuracy range) 
+The Hamiltonian is constructed over a circular region around the Dirac point with radius $k_{\max} = 5 \times 10^{8}\text{ m}^{-1}$ (analytically, the upper validity limit of the low-energy expansion is $\approx 5.9 \times 10^{8}\text{ m}^{-1}$, so this choice stays safely within the model's accurate regime).
 
-One can now given either displacement field (D) and Induced charge density (n_tot) or potentials of bottom (V_b) and top gate (V_t) find the interlayer potential and using which one can construct the Hamiltonian and then diagonalize that to find the eigenstates and thus charge densities and other necessary variables are updated via some mixing (to ensure convergence, I used adaptive mixing based on the error and adjusted the mixing algorithm based on the convergence behavior) which is iteratively fed into the screening part of interlayer potential and this is how we solve self consistently.
+Given either the displacement field ($D$) and total induced carrier density ($n_{\text{tot}}$), or the bottom and top gate potentials ($V_b, V_t$), we initialize the interlayer potential $U$, construct and diagonalize the Hamiltonian, compute layer charge densities via Fermi-Dirac occupation, and update $U$ self-consistently using adaptive mixing based on convergence behavior.
 
-Once the values converges (the relative error between charge densities across two consecutive iterations drops below 1e-6) we get fairly accurate values of the required parameters. Now so as to assess the accuracy and validate the model, I used it to calculate the band gap and quantum capacitance and then compared the two values using the following papers:
-* **Band Gap:** Compared against experimental and *ab initio* density functional data from *Zhang et al., Nature 459, 820–823 (2009)*.
-* **Quantum Capacitance:** Compared against compressibility measurements from *Henriksen and Eisenstein, Phys. Rev. B 82, 155450 (2010)*. 
-### Band gap
-Band gap was calculated simply by taking the difference of the second and the third band.
-I used epsilon_r = 1.8 so as to account for the electrons which are deep in the valence band (far away from brillouin zone), since the low energy model does not account for them and they contribute to screening to a large extent, so the epsilon_r works as a parameter so as to account for them. The value of 1.8 was chosen based on the fit that it gave over the data from the paper. 
+Once converged (relative error between charge densities across consecutive iterations drops below $10^{-6}$), we evaluate the band gap and quantum capacitance and compare them against two reference papers:
+* **Band Gap:** Compared against experimental and *ab initio* DFT data from *Zhang et al., Nature 459, 820–823 (2009)*.
+* **Quantum Capacitance:** Compared against compressibility measurements from *Henriksen and Eisenstein, Phys. Rev. B 82, 041412(R) (2010)*.
 
-The values of the constants (taken from the paper) used for finding the band gap are as follows:
-```
-gamma_0 = 3.0 # In-plane hopping parameter in eV
+### Band Gap
+The band gap is computed as the energy difference between the second and third bands. Here $\epsilon_r = 1.8$ is used as an effective screening parameter to account for deep valence-band electrons outside the low-energy cutoff $k_{\max}$, which contribute substantially to interlayer screening. The value $1.8$ was selected by fitting against the reference data.
 
-gamma_1 = 0.40 # direct hopping paramter between dimer sites in eV
-
-gamma_3 = 0.3 # direct hopping parameter between non-dimer sites in eV
-
-gamma_4 = 0.15 # direct hopping parameter between dimer and non-dimer sites in eV
-
-delta = 0.018 # On-site energy difference between dimer and non-dimer
+The hopping parameters (from the paper) used for the band-gap calculation are:
+```python
+gamma_0 = 3.0   # In-plane hopping parameter in eV
+gamma_1 = 0.40  # Direct hopping parameter between dimer sites in eV
+gamma_3 = 0.3   # Direct hopping parameter between non-dimer sites in eV
+gamma_4 = 0.15  # Direct hopping parameter between dimer and non-dimer sites in eV
+delta = 0.018   # On-site energy difference between dimer and non-dimer sites in eV
 ```
 
-The experimental data, DFT calculations and Self-consistent tight-binding were taken from figure 4 of the paper.
+Experimental data, DFT results, and self-consistent tight-binding reference curves are taken from Figure 4 of *Zhang et al. (2009)*.
 
-<img src="plots_for_read_me/band_gap_vs_D(compiled).png" alt="Description" width="80%">
+<img src="plots_for_read_me/band_gap_vs_D(compiled).png" alt="Band gap vs displacement field calibration" width="80%">
 
-From the plot it can be clearly seen that 1.8 gives the best fit while 1.0 underestimates screening and thus overestimates the band gap. 
-So, in essence this is more of a calibration of the model rather than a validation but still we can see that our model correctly captures the general shape of the of the curve and saturation at higher D values. The plot in `figures/low_energy_model/band_gap_vs_D.png` is for epsilon_r = 1.8 and all the subsequent calculations for this model were done using the same value.
+As shown in the plot, $\epsilon_r = 1.8$ gives the closest match, whereas $\epsilon_r = 1.0$ underestimates screening and overestimates the band gap. Because $\epsilon_r$ is tuned, this step acts as a calibration rather than an independent validation, though the model accurately reproduces the overall curve shape and high-$D$ saturation. The plot in `figures/low_energy_model/band_gap_vs_D.png` uses $\epsilon_r = 1.8$, which is carried into subsequent low-energy calculations.
 
-**Note:** The epsilon_r = 1.8 is not a fixed value, since it effectively accounts for electrons outside the region that I was considering in the brillouin zone, so you can vary the region of integration (k_max value) and based on that the value of epsilon_r which gives the best fit would change. For example decreasing the k_max value would then require increasing the epsilon_r value.
+**Note:** $\epsilon_r = 1.8$ depends on the integration cutoff $k_{\max}$; reducing $k_{\max}$ excludes more valence states and therefore requires a larger effective $\epsilon_r$.
 
 ### Capacitance
-The quantum capacitance can be calculated using the value of fermi level and induced charge density using the following formula (given in the paper).
+The quantum capacitance is computed from the Fermi level $\mu$ and induced carrier density $n$ using the relation from *Henriksen and Eisenstein (2010)*:
 
 $$C_{bt} = \frac{A_t d_g \epsilon_b \epsilon_t} {d_g\left(\epsilon_t d_b + \epsilon_b d_t\right) + \epsilon_0 d_b d_t} + C_s $$
 
 $$ \text{Here } A_t \text{ is the area of the top gate and } d_g=\left(\frac{\epsilon_0}{e^2}\right)\frac{\partial\mu}{\partial n}. $$
 
-The values of the constants used for calculating the capacitance are as follows
+The hopping parameters used for the capacitance calculation (from *McCann and Koshino, Rep. Prog. Phys. 76, 056503 (2013)*) are:
+```python
+gamma_0 = 3.16  # In-plane hopping parameter in eV
+gamma_1 = 0.381 # Direct hopping parameter between dimer sites in eV
+gamma_3 = 0.38  # Direct hopping parameter between non-dimer sites in eV
+gamma_4 = 0.14  # Direct hopping parameter between dimer and non-dimer sites in eV
+delta = 0.022   # On-site energy difference between dimer and non-dimer sites in eV
 ```
-gamma_0 = 3.16 # In-plane hopping parameter in eV
 
-gamma_1 = 0.381 # direct hopping paramter between dimer sites in eV
+Comparison plots are stored in `figures/low_energy_model/`.
 
-gamma_3 = 0.38 # direct hopping parameter between non-dimer sites in eV (0.38)
+**Note:** Because the paper does not report the exact top-gate area $A_t$, it is treated as a free scaling parameter ($A_t = 500\,\mu\text{m}^2$). In the gapped $D = 0.4\text{ V/nm}$ curve, the peak near charge neutrality is sharper than in the reference paper due to numerically differentiating $\mu(n)$ across the band-gap discontinuity at $n = 0$; after Gaussian charge-puddle smoothing, capacitance values roughly within $-0.9 \times 10^{12}\text{ cm}^{-2}$ to $+0.9 \times 10^{12}\text{ cm}^{-2}$ are affected (see *Known Limitations*).
 
-gamma_4 = 0.14 # direct hopping parameter between dimer and non-dimer sites in eV (0.14)
+## Full Brillouin Zone Model
+The constants match the low-energy model, except that $k_{\max}$ is no longer needed and $\epsilon_r$ is no longer tuned. The same self-consistent loop is used with the full-zone Hamiltonian integrated over the entire Brillouin zone via adaptive mesh refinement.
 
-delta = 0.022 # On-site energy difference between dimer and non-dimer sites in eV (0.022)
-```
-(source : Edward McCann and Mikito Koshino 2013 Rep. Prog. Phys. 76 056503)
+### Adaptive Mesh Refinement
+Because the eigenvalues and eigenstates vary rapidly near the Dirac points and slowly elsewhere, I divided the Brillouin zone into concentric hexagonal rings and implemented a two-stage adaptive refinement scheme (angular and radial refinement) to concentrate $k$-points only where needed.
 
-The plots for comparison are given in `figures/low_energy_model/`
+#### Angular Refinement
+Each hexagonal ring starts with 6 corner points. For every pair of consecutive points, we evaluate the Hamiltonian at both endpoints and their midpoint. If the difference between the linearly interpolated endpoint average and the actual midpoint value exceeds a chosen threshold, the midpoint is added and flagged for further refinement; otherwise it is still added and marked converged. The threshold was chosen by checking convergence of the quantity of interest (QoI)—integrals of eigenvalues and eigenstate components.
 
-**Note:** The paper had no mention of the value of $A_t$  so it has been used as a free parameter and the value of $500\mu m^{2}$ was chosen as a reasonable value which gave the best fit. In the plot for $D = 0.4 V/nm$  the peak is a bit higher than the ones from the paper and this can be attributed to the method which I used to get the value of capacitance from the fermi level, more details on it are at the end (see Known Limitations section) but essentially the values of capacitance in the range ($-0.9 V/nm$, $0.9 V/nm$) are inaccurate. 
+<img src="plots_for_read_me/angular_threshold_convergence.png" alt="Angular refinement threshold convergence" width="80%">
 
-## Full brillouin zone model 
-The values of the constants used here are same as that for low energy model except for k_max and epsilon_r. 
+Testing across multiple QoIs and ring radii showed `5e-4` to be a reliable angular threshold.
 
-The same self consistent loop as that for low energy model was used here except this time the full Hamiltonian was used over the complete brillouin zone, to integrate over the complete brillouin zone adaptive refinement over the grid was used, more on that below.
+#### Radial Refinement
+Between any two adjacent rings (Ring 1 and Ring 2), an intermediate ring (Ring 3) is inserted and angularly refined. For each point on Ring 1, we locate its angularly closest neighbors on Ring 2 and Ring 3, compare the linearly interpolated value against Ring 3, and repeat symmetrically from Ring 2. If the maximum error exceeds the radial threshold, the new ring is flagged for further refinement; otherwise it is kept without further subdivision. Initialization begins with the $\Gamma$ point and the outer Brillouin zone boundary.
 
-### Adaptive refinement
-A major challenge in this model for me was to come up with the grid over which I would work. Using a adaptive refinement felt like a logical choice considering the amounts of variations in eigenvalues and eigenstates of the Hamiltonian over the brillouin zone and so as to save the computational power. I divided the complete brilliouin zone into smaller hexagonal rings over the varying radii, the number of points in each individual ring and the total number of rings were refined as per the variations in eigenvalues and eigenstates. I divided this into two parts for easiness of understanding and implementation of the algorithm, angular refinement and radial refinement. 
+<img src="plots_for_read_me/radial_threshold_convergence.png" alt="Radial refinement threshold convergence" width="80%">
 
-#### Angular refinement
-For a given hexagonal ring, we start with 6 points over the 6 corners, for any two consecutive points we then calculate the value from the Hamiltonian at the two points and at the point at the center of those two points and if the difference between the interpolated value (average of the values at the two end points) comes out to be more than the value at the center, we then add the newer point and flag it for another stage of refinement and if it turns out to be less than the threshold we then still add the newer point and flag it as converged and no further refinement takes place around that point. The value for the threshold was found by checking the convergence for the quantity of interest (QoI) which in this case can be taken as the integral of any component of eignestates or the eigenvalues.
+Below `2e-2`, computational cost grows steeply: the ring count stays at 35–45 around `2.1e-2`, jumps to ~500 at `1.9e-2`, and reaches ~2000 at `1.6e-2` with minimal gain in accuracy. Accordingly, `2.1e-2` provides a practical accuracy–cost balance.
 
-Below I have attached one such plots for a particular ring.
-<img src="plots_for_read_me/angular_threshold_convergence.png" alt="Description" width="80%">
+Below is the resulting adaptive $k$-point grid for $V = 0$, showing the sharp increase in point density near the Dirac points:
 
-I ran this plot for various different values of QoI and for various different sizes of rings and based on that I decided `5e-4` to be an appropriate value for the threshold. 
+<img src="plots_for_read_me/k_grid.png" alt="Adaptive hexagonal k-grid" width="80%">
 
-#### Radial refinment
-For given any two rings (let's call them ring 1 and ring 2) we insert a ring in between them (let's call that ring 3) and refine them using angular refinement. For every point on the ring 1 we find the closest point to it (in the angular direction) on the ring 2 and ring 3, then we compare the interpolated values found using the points on the ring 1 and ring 2 with ring 3 and then run the same algorithm for ring 2 by finding points closest to it on ring 1 and ring 3 and then we take the maximum of the errors and compares that to a certain threshold, if the error is more than the threshold the newer ring is added and is flagged for further refinement and if it comes out to be lower than the threshold we still add that value but then do not refine it further (add rings around it). To start this algorithm a point at the center of the brillouin zone (gamma point) and a ring at the boundary of the brillouin zone is added initially. Similar analysis to previous case is then done over here to find a suitable value for the threshold
+### Band Gap
+Because the Full Brillouin Zone model explicitly includes all $\pi$-band valence electrons, $\epsilon_r$ is **not** tuned—making this a genuine validation rather than a calibration:
 
-<img src="plots_for_read_me/radial_threshold_convergence.png" alt="Description" width="80%">
+<img src="figures/Full_brillouin_zone_model/band_gap_vs_D.png" alt="Full Brillouin Zone band gap vs displacement field" width="80%">
 
-It becomes increasingly computationally expensive to run it for values of threshold below `2e-2` due to large increment in the number of rings. The number of rings remains at 35 to 45 for values around `2.1e-2` and increases to 500 for values around `1.9e-2` and upto 2000 for `1.6e-2` without much improvement over accuracy so a value of `2.1e-2` was found to be at a good balance between the accuracy and computational cost. 
-
-Below I have attached a scatter plot of all the points obtained after adaptive refinement for V=0
-
-<img src="plots_for_read_me/k_grid.png" alt="Description" width="80%">
-It can be clearly seen how teh density of the points increases as we get closer to Dirac points. 
-
-### Band gap
-Band gap was calculated by taking the difference of the second and the third band (same as for low energy model) but this time there was no need to modify the epsilon_r value as this time we are explicitly accounting for all the electrons, the plot for it is in the `figures/Full_brillouin_zone_model/band_gap_vs_D.png` , so this time we can say that this plot was a validation for the model rather than the calibration. The two curves (from the paper and this model) agree with each other and with the experimental data to a fair extent, the remaining gap I think can either be attributed to the fact that I wasn't able to run the simulation with much finer values of radial convergence threshold or due to the lack of accounting of sigma electrons.  
+The FBZ curve agrees closely with both the reference tight-binding/DFT calculations and experimental data; the small residual offset is likely due to the finite radial refinement threshold (`2.1e-2`) or neglected $\sigma$-band screening.
 
 ### Capacitance
-Everything from the low energy model can be carried here too. All the issues that were there are also here too.  Also an agreement between the two plots can be seen for $D = 0.0 V/nm$ since it carried no such problem as that for $D = 0.4 V/nm$. 
+The capacitance calculation follows the same procedure and exhibits the same $n = 0$ numerical-derivative artifact at $D = 0.4\text{ V/nm}$. At $D = 0.0\text{ V/nm}$ (where the band gap is closed and $\mu(n)$ has no discontinuity), the simulated curve agrees well with experiment.
+
 ## Repository Structure
-* `/Low_energy_model/` - Simulation and plotting scripts for the low energy model.
-  * `/set_1_band_gap/` - Gap vs. displacement field calculations.
+* `/Low_energy_model/` - Simulation and plotting scripts for the low-energy model.
+  * `/set_1_band_gap/` - Band gap vs. displacement field calculations.
   * `/set_2_capacitance_curves/` - 1D profile cuts of quantum capacitance $C_{bt}(n)$.
   * `/set_3_capacitance_contour_plot/` - 2D capacitance maps across $V_t$ and $V_b$.
-* `/Full_brillouin_zone_model/` - The full-zone matrix implementation, featuring the modular `blg/` subpackage (`physics.py`, `mesh.py`, `io_utils.py`).
-* `/data/` - Contains data generated by running run_simulation.py
-* `/figures/` - Generated plots comparing model outputs against experimental data.
-* `run_simulation.py` is for running the simulation and getting the output data in the `/data/` directory
-* `plot.py` is for plotting the data and saving it in `/figures/`. 
-
+* `/Full_brillouin_zone_model/` - Full-zone implementation featuring the modular `blg/` package (`physics.py`, `mesh.py`, `io_utils.py`).
+* `/data/` - Simulation outputs generated by `run_simulation.py`.
+* `/figures/` - Generated validation plots comparing model outputs against experimental data.
 
 ### Known Limitations
-* **Capacitance Scaling:** The literature reference omitted the specific device area, so it is treated as a free parameter and adjusted to match the experimental data magnitude.
-* **Low-Field Deviation:** While the overall shape of the capacitance curve is accurate, there is an unresolved discrepancy in the absolute values of the capacitance near zero displacement field (roughly $-0.9\text{ V/nm}$ to $0.9\text{ V/nm}$). This can be attributed to taking the numerical derivative of the Fermi level to find capacitance which creates a peak at n=0 and the height of this peak continues to increase the more I refine my sweep grid of n_tot due to the finite discontinuity in the Fermi level curve at n_tot=0 and then this higher peak increases the surrounding values to Gaussian smoothening.  So, essentially the more I refine my sweep grid the peak value increases which ideally should not happen is directly caused by the numerical derivative, so any other method to find the quantum capacitance which skips the numerical derivative and handles the derivative at n_tot = 0 gracefully should resolve this issue which I am yet to come up with. 
+* **Capacitance Scaling:** The reference paper does not specify the top-gate area $A_t$, so it is treated as a free scaling parameter matched to the experimental magnitude.
+* **Near-Neutrality ($n \approx 0$) Deviation:** For gapped states ($D \neq 0$, e.g., $D = 0.4\text{ V/nm}$), capacitance values near zero carrier density (roughly $-0.9 \times 10^{12}\text{ cm}^{-2}$ to $+0.9 \times 10^{12}\text{ cm}^{-2}$) deviate from experiment. This arises from numerically differentiating $\mu(n)$ across the band-gap discontinuity at $n_{\text{tot}} = 0$: refining the $n_{\text{tot}}$ grid sharpens the derivative spike, which Gaussian charge-puddle smoothing ($\Delta n = 3 \times 10^{11}\text{ cm}^{-2}$) then smears across $\sim \pm 3\Delta n \approx \pm 0.9 \times 10^{12}\text{ cm}^{-2}$. Replacing numerical differentiation with an analytical compressibility calculation ($\partial n / \partial \mu$) at finite temperature would avoid this grid-dependent artifact.
 
 ## Getting Started
 
@@ -195,7 +162,7 @@ Everything from the low energy model can be carried here too. All the issues tha
 - numpy
 - scipy
 
-**Note**: Parts of the low energy model and the entirety of the k_mesh grid calculation in the Full Brillouin Zone Model were accelerated using Nvidia GPU so cuda is essential to run these scripts. Feel free to clone this and write it for CPU using numpy. 
+**Note:** Key kernels in the low-energy model and the adaptive $k$-mesh construction in the Full Brillouin Zone model use CuPy and require an NVIDIA CUDA-capable GPU (no CPU fallback branch is currently maintained).
 
 Clone the repo and cd into it
 ``` bash
